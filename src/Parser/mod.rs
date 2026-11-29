@@ -26,6 +26,7 @@ pub struct Parser<'a> {
     enums_table: HashMap<String, EnumData>,
     base_dir: PathBuf,
     pos: usize,
+    macro_repeat_id: usize,
     current_file: String,
     source_cache: RefCell<HashMap<String, Vec<String>>>,
     had_error: Cell<bool>,
@@ -66,6 +67,7 @@ impl<'a> Parser<'a> {
             source_cache: RefCell::new(HashMap::new()),
             line: 1,
             id: 0,
+            macro_repeat_id: 0,
             col: 0,
             had_error: Cell::new(false),
             current_file,
@@ -202,7 +204,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-
     pub fn type_to_error(&self, error_ty: SemanticError) -> Error {
         Error {
             ty: error_ty,
@@ -298,11 +299,14 @@ impl<'a> Parser<'a> {
         return id;
     }
 
+    pub fn get_macro_repeat_id(&mut self) -> usize {
+        let id = self.macro_repeat_id;
+        self.macro_repeat_id
+    }
+
     pub fn get_type(&mut self) -> Option<Type> {
         if self.peek(0).token == TokenType::Var {
             let token = self.consume();
-            // i will make parser error system one day
-            //dbg!(&token);
             let value = token.value.unwrap();
             let name = self.types.get(&value);
             let name = match name {
@@ -323,6 +327,11 @@ impl<'a> Parser<'a> {
             }
         } else if self.is_type(self.peek(0)) {
             return Some(Type::Primitive(self.consume().token));
+        } else if self.peek(0).token == TokenType::Dollar {
+            self.expect(TokenType::Dollar);
+            let token = self.consume();
+            let value = self.unwrap_expect(token.value)?;
+            return Some(Type::MacroPlaceholder(value));
         } else {
             let token = self.peek(0);
             self.error_at(

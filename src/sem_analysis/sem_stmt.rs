@@ -298,7 +298,10 @@ impl<'a> Analyzer<'a> {
                 self.check_expr(expr, &Type::Primitive(TokenType::I64));
                 return None;
             }
-            StmtType::MacroRepeat { body: _, repetition: _ } => todo!(),
+            StmtType::MacroRepeat {
+                body: _,
+                repetition: _,
+            } => None,
             StmtType::If {
                 condition,
                 if_block,

@@ -7,9 +7,10 @@ use crate::Ir::expr::{
 };
 use crate::Ir::shared::TypeContext;
 use crate::Ir::stmt::{Declaration, StructField};
+use crate::Parser::expr;
 use crate::shared::{
-    build_generic_map, check_nested_arg, coerce_numeric,
-    is_numeric, is_unsigned, transform_generic_name,
+    build_generic_map, check_nested_arg, coerce_numeric, is_numeric, is_unsigned,
+    transform_generic_name,
 };
 
 use super::*;
@@ -26,6 +27,10 @@ impl Lookup for Gen {
             return Some(var.var_type.clone());
         }
     }
+    fn look_block(&self, result: &Expr) -> Option<Type> {
+        result.get_type(self)
+    }
+
     fn look_match(&self, _expr: &Expr, variants: &Vec<MatchField>) -> Option<Type> {
         let mut variant_return_types: Vec<Type> = Vec::new();
 
@@ -174,7 +179,8 @@ impl Lookup for Gen {
                 self.functions.get(&new_name).unwrap().clone()
             }
         };
-        let (_overload_pos, func_data) = self.find_overload(&vec_func_data, args, generics).unwrap();
+        let (_overload_pos, func_data) =
+            self.find_overload(&vec_func_data, args, generics).unwrap();
         Some(func_data.return_type.clone())
     }
     fn look_array_init(&self, elements: &Vec<Expr>) -> Option<Type> {
@@ -1781,18 +1787,34 @@ impl Gen {
         return Some("rax".to_string());
     }
 
+    pub fn gen_block_expr(
+        &mut self,
+        stmts: &Vec<Stmt>,
+        result: &Box<Expr>,
+        expected_type: &Type,
+    ) -> Option<String> {
+        self.scopes.borrow_mut().push(HashMap::new());
+        let temp_stack_pos = self.stack_pos;
+        for i in stmts {
+            self.gen_stmt(&i);
+        }
+        self.eval_expr(result, expected_type);
+        self.scopes.borrow_mut().pop();
+        self.stack_pos = temp_stack_pos;
+        return Some("rax".to_string());
+    }
+
     pub fn eval_expr(&mut self, expr: &Expr, expected_type: &Type) -> Option<String> {
         match &expr.ty {
             ExprType::ArrayInit { elements } => self.gen_array_init(elements, expected_type),
             ExprType::Number(num) => Some(self.gen_expr_num(num, expected_type)),
-
+            ExprType::Block { stmts, result } => self.gen_block_expr(stmts, result, expected_type),
             ExprType::Variable(var) => Some(self.gen_expr_var(var, expected_type)),
 
             ExprType::Binary { op, left, right } => {
                 let expr_ty = expr.get_type(self).unwrap();
                 self.gen_expr_binary((op, left, right), &expr_ty)
             }
-            ExprType::MacroRepeat { exprs: _, repetition: _ } => None,
             ExprType::Unary { op, expr: inner } => {
                 Some(self.gen_expr_unary(op, inner, expected_type))
             }

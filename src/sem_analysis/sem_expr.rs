@@ -3,9 +3,7 @@ use std::vec;
 use crate::Ir::expr::{ComptimeFn, EnumExprField, ExprType, Lookup, MatchField, MatchLeftValue};
 use crate::Ir::sem_analysis::SemanticError::{self};
 use crate::Ir::stmt::Declaration;
-use crate::shared::{
-    build_generic_map, coerce_numeric, is_number, is_numeric, same_signedness,
-};
+use crate::shared::{build_generic_map, coerce_numeric, is_number, is_numeric, same_signedness};
 use crate::{
     Ir::{
         expr::{BinOp, Expr, UnaryOp},
@@ -30,6 +28,9 @@ impl<'a> Lookup for Analyzer<'a> {
             }
             return res;
         }
+    }
+    fn look_block(&self, result: &Expr) -> Option<Type> {
+        result.get_type(self)
     }
     fn look_match(&self, _expr: &Expr, variants: &Vec<MatchField>) -> Option<Type> {
         let mut variant_return_types: Vec<Type> = Vec::new();
@@ -210,7 +211,8 @@ impl<'a> Lookup for Analyzer<'a> {
             }
         };
 
-        let (_overload_pos, func_data) = self.find_overload(&vec_func_data, args, generics, name)?;
+        let (_overload_pos, func_data) =
+            self.find_overload(&vec_func_data, args, generics, name)?;
 
         Some(func_data.return_type.clone())
     }
@@ -963,6 +965,20 @@ impl<'a> Analyzer<'a> {
         Some(())
     }
 
+    pub fn check_block_expr(&mut self, stmts: &'a Vec<Stmt>, result: &'a Expr) -> Option<Type> {
+        self.scopes.borrow_mut().push(HashMap::new());
+
+        for stmt in stmts {
+            self.check_stmt(stmt);
+        }
+
+        let result_type = result.get_type(self);
+
+        self.scopes.borrow_mut().pop();
+
+        result_type
+    }
+
     pub fn check_expr(&mut self, expr: &'a Expr, expected_ty: &Type) -> Option<Type> {
         match &expr.ty {
             ExprType::Number(num) => self.check_num(num, expected_ty),
@@ -970,6 +986,7 @@ impl<'a> Analyzer<'a> {
             ExprType::Variable(var) => self.check_var(var),
             ExprType::Binary { op, left, right } => self.check_binary(op, left, right, expected_ty),
             ExprType::Unary { op, expr } => self.check_unary(op, expr, expected_ty),
+            ExprType::Block { stmts, result } => self.check_block_expr(stmts, result),
             ExprType::Call {
                 name,
                 args,
@@ -1003,7 +1020,6 @@ impl<'a> Analyzer<'a> {
                     str.len() + 1,
                 ));
             }
-            ExprType::MacroRepeat { exprs: _, repetition: _ } => todo!(),
             ExprType::GetEnum {
                 base,
                 value,

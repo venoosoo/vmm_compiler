@@ -65,7 +65,7 @@ pub fn type_name(ty: &Type) -> String {
                 .join("_");
             format!("{}__{}", name, type_args)
         }
-        Type::Unknown => "unknown".to_string(),
+        Type::Unknown | Type::MacroPlaceholder(_) => "unknown".to_string(),
     }
 }
 
@@ -90,7 +90,10 @@ pub fn arg_pos(pos: usize, ty: &Type) -> String {
             TokenType::I64 => 8,
             _ => panic!("unsupported primitive type in arg_pos: {:?}", token),
         },
-        Type::Unknown | Type::GenericType(_) | Type::GenericInst(..) => {
+        Type::Unknown
+        | Type::GenericType(_)
+        | Type::GenericInst(..)
+        | Type::MacroPlaceholder(_) => {
             panic!("unkown type: {:?}", ty)
         }
         Type::Pointer(_)

@@ -211,6 +211,88 @@ module string {
         
         return words;
     }
+
+    fn copy_part(u8* source, u64 len) -> u8* {
+        u8* result = std~malloc((len + 1) as i64) as u8*;
+    
+        u64 j = 0;
+        while j < len {
+            result[j] = source[j];
+            j = j + 1;
+        }
+    
+        result[len] = 0 as u8;
+        return result;
+    }
+    
+    fn split(u8* str, u8* delim) -> Vector<u8*>* {
+        Vector<u8*>* words = vector~new<u8*>();
+    
+        // Calculate delimiter length.
+        u64 delim_len = 0;
+        while delim[delim_len] != 0 {
+            delim_len = delim_len + 1;
+        }
+    
+        // Empty delimiter: return the original string as one part.
+        if delim_len == 0 {
+            u64 len = 0;
+            while str[len] != 0 {
+                len = len + 1;
+            }
+    
+            if len > 0 and str[0] != 10 {
+                vector~push<u8*>(words, copy_part(str, len));
+            }
+    
+            return words;
+        }
+    
+        u64 i = 0;
+        u8* current_word = str;
+    
+        while str[i] != 0 {
+            // Check whether the delimiter starts at position i.
+            u64 j = 0;
+            u8 matched = 1;
+    
+            while j < delim_len {
+                if str[i + j] != delim[j] {
+                    matched = 0;
+                    break;
+                }
+    
+                j = j + 1;
+            }
+    
+            if matched {
+                u64 len = (str as u64 + i) - (current_word as u64);
+    
+                if len > 0 and current_word[0] != 10 {
+                    vector~push<u8*>(words, copy_part(current_word, len));
+                }
+    
+                // Skip the entire delimiter.
+                i = i + delim_len;
+                current_word = (str as u64 + i) as u8*;
+            } else {
+                i = i + 1;
+            }
+        }
+    
+        // Handle the remaining part of the string.
+        u64 last_len = 0;
+    
+        while current_word[last_len] != 0 {
+            last_len = last_len + 1;
+        }
+    
+        if last_len > 0 and current_word[0] != 10 {
+            vector~push<u8*>(words, copy_part(current_word, last_len));
+        }
+    
+        return words;
+    }
     
     
     fn get_file_name(u8* file_path) -> u8* {

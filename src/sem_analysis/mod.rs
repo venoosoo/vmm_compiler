@@ -499,7 +499,7 @@ impl<'a> Analyzer<'a> {
                 Some(8)
             }
             Type::Enum(name, _) => self.ensure_enum_sized(name),
-            Type::Unknown => {
+            Type::Unknown | Type::MacroPlaceholder(_) => {
                 self.print_error(
                     self.type_to_error(SemanticError::UnkownType("unkown type idk".to_string())),
                 );

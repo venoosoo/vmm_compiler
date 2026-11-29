@@ -20,6 +20,11 @@ module vector {
         res->element_size = el_size;
         return res;
     }
+
+    fn free<T>(Vector<T>* vec) {
+        std~free(vec->data);
+        std~free(vec);
+    }
     
     fn push<T>(Vector<T>* vec, T element) {
         if vec->length == vec->capacity {

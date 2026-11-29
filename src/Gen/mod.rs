@@ -219,6 +219,7 @@ impl Expr {
         match &self.ty {
             ExprType::Number(_) => Some(Type::Primitive(TokenType::I64)),
             ExprType::Float(_) => todo!(),
+            ExprType::Block { stmts, result } => helper.look_block(result),
             ExprType::Variable(var_name) => helper.look_var(var_name),
             ExprType::Binary { op, left, right } => helper.look_binary(op, left, right),
             ExprType::Unary { op, expr } => helper.look_unary(op, expr),
@@ -227,7 +228,6 @@ impl Expr {
                 args,
                 generics,
             } => helper.look_call(name, args, generics),
-            ExprType::MacroRepeat { exprs: _, repetition: _ } => None,
             ExprType::StructInit {
                 struct_name_ty,
                 fields: _,
@@ -288,6 +288,7 @@ impl Gen {
     pub fn reg_for_size(&self, base: &str, ty: &Type) -> Option<String> {
         let base = to_base_reg(base);
         let mut size = match ty {
+            Type::MacroPlaceholder(_) => return None,
             Type::Primitive(token) => match token {
                 TokenType::I8 | TokenType::U8 => 1,
                 TokenType::I16 | TokenType::U16 => 2,
@@ -465,7 +466,9 @@ impl Gen {
                 };
                 return self.get_word(&res);
             }
-            Type::Unknown | Type::GenericInst(..) => panic!("unkown type"),
+            Type::Unknown | Type::GenericInst(..) | Type::MacroPlaceholder(_) => {
+                panic!("unkown type")
+            }
         }
     }
 

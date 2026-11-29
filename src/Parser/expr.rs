@@ -1,4 +1,3 @@
-
 use super::*;
 
 use crate::{
@@ -125,6 +124,22 @@ impl<'a> Parser<'a> {
     }
 
     pub fn parse_primary(&mut self) -> Option<Expr> {
+        if let Some(key) = self.peek(0).value.clone() {
+            if let Some(candidates) = self.prefix_macro_table.get(&key).cloned() {
+                let start_pos = self.pos;
+
+                for mac in candidates {
+                    self.pos = start_pos;
+                    let mut bindings = HashMap::new();
+
+                    if self.match_macro_pattern(&mac.pattern, &mut bindings) {
+                        return self.expand_macro_expr(&mac.code, &bindings);
+                    }
+                }
+
+                self.pos = start_pos;
+            }
+        }
         match self.peek(0).token {
             TokenType::Var => {
                 let token = self.consume();
@@ -376,8 +391,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-
-
     fn parse_module_call(&mut self, expr: Expr) -> Expr {
         let mut names = match &expr.ty {
             ExprType::Variable(name) => vec![name.clone()],
@@ -410,7 +423,6 @@ impl<'a> Parser<'a> {
 
     pub fn parse_postfix_chain(&mut self) -> Option<Expr> {
         let mut expr: Expr = self.parse_primary()?;
-
         loop {
             match self.peek(0).token {
                 TokenType::OpenBracket => {

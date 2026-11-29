@@ -10,7 +10,7 @@ use crate::Ir::{Stmt, stmt::Declaration};
 use crate::shared::align16;
 
 impl Gen {
-    fn gen_block(&mut self, data: &Vec<Stmt>) {
+    pub fn gen_block(&mut self, data: &Vec<Stmt>) {
         self.scopes.borrow_mut().push(HashMap::new());
         let temp_stack_pos = self.stack_pos;
         for i in data {
@@ -905,7 +905,7 @@ impl Gen {
                     self::panic!("unknown type: {}", name);
                 }
             }
-            Type::Unknown | Type::GenericInst(..) => {
+            Type::Unknown | Type::GenericInst(..) | Type::MacroPlaceholder(_) => {
                 println!("{:?}", ty);
                 self::panic!("unkown type")
             }
@@ -1033,7 +1033,10 @@ impl Gen {
                 self.eval_expr(expr, &Type::Primitive(TokenType::I64));
                 return None;
             }
-            StmtType::MacroRepeat { body: _, repetition: _ } => None,
+            StmtType::MacroRepeat {
+                body: _,
+                repetition: _,
+            } => None,
             StmtType::If {
                 condition,
                 if_block,

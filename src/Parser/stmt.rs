@@ -25,18 +25,12 @@ impl<'a> Parser<'a> {
                 for mac in candidates {
                     let checkpoint = self.pos;
                     let mut bindings = HashMap::new();
-
-                    if self.match_macro_pattern(&mac.pattern, &mut bindings) {
-                        if self.peek(0).token == TokenType::Semi {
-                            self.consume();
-                        }
-                        return self.expand_macro_stmt(&mac.code, &bindings);
-                    }
-
+                    let matched = self.match_macro_pattern(&mac.pattern, &mut bindings);
                     self.pos = checkpoint;
                 }
             }
         }
+
         match token.token {
             TokenType::Module => return self.parse_module(),
             TokenType::If => return self.parse_if(),

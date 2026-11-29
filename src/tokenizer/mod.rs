@@ -272,7 +272,7 @@ impl Tokenizer {
                             self.push_token(TokenType::Eq, None);
                         }
                     }
-                    ';' => self.push_token(TokenType::Semi, None),
+                    ';' => self.push_token(TokenType::Semi, Some(";".to_string())),
                     '+' => {
                         if self.peek(0) == '+' {
                             self.push_token(TokenType::Inc, Some("++".to_string()));
@@ -309,39 +309,39 @@ impl Tokenizer {
                     }
                     '(' => self.push_token(TokenType::OpenParen, Some('('.to_string())),
                     ')' => self.push_token(TokenType::CloseParen, Some(')'.to_string())),
-                    '{' => self.push_token(TokenType::OpenScope, None),
-                    '}' => self.push_token(TokenType::CloseScope, None),
-                    '[' => self.push_token(TokenType::OpenBracket, None),
-                    ']' => self.push_token(TokenType::CloseBracket, None),
+                    '{' => self.push_token(TokenType::OpenScope, Some('{'.to_string())),
+                    '}' => self.push_token(TokenType::CloseScope, Some('}'.to_string())),
+                    '[' => self.push_token(TokenType::OpenBracket, Some('['.to_string())),
+                    ']' => self.push_token(TokenType::CloseBracket, Some(']'.to_string())),
                     '_' => self.push_token(TokenType::Other, Some('_'.to_string())),
                     '<' => {
                         if self.peek(0) == '=' {
-                            self.push_token(TokenType::LessThan, None);
+                            self.push_token(TokenType::LessThan, Some("<=".to_string()));
                             self.consume();
                         } else if self.peek(0) == '<' {
-                            self.push_token(TokenType::LeftShift, None);
+                            self.push_token(TokenType::LeftShift, Some("<<".to_string()));
                             self.consume();
                         } else {
-                            self.push_token(TokenType::Less, None);
+                            self.push_token(TokenType::Less, Some('<'.to_string()));
                         }
                     }
                     '>' => {
                         if self.peek(0) == '=' {
-                            self.push_token(TokenType::MoreThan, None);
+                            self.push_token(TokenType::MoreThan, Some(">=".to_string()));
                             self.consume();
                         } else if self.peek(0) == '>' {
-                            self.push_token(TokenType::RightShift, None);
+                            self.push_token(TokenType::RightShift, Some(">>".to_string()));
                             self.consume();
                         } else {
-                            self.push_token(TokenType::More, None);
+                            self.push_token(TokenType::More, Some('>'.to_string()));
                         }
                     }
                     '!' => {
                         if self.peek(0) == '=' {
-                            self.push_token(TokenType::NotEq, None);
+                            self.push_token(TokenType::NotEq, Some("!=".to_string()));
                             self.consume();
                         } else {
-                            self.push_token(TokenType::Not, None);
+                            self.push_token(TokenType::Not, Some('!'.to_string()));
                         }
                     }
                     ',' => self.push_token(TokenType::Coma, Some(",".to_string())),

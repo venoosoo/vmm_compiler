@@ -23,6 +23,7 @@ pub enum Type {
     /// name, variant name
     Enum(String, Option<String>),
     GenericType(String),
+    MacroPlaceholder(String),
     GenericInst(String, Vec<Type>),
     Unknown,
 }
@@ -144,6 +145,7 @@ pub enum MacroPattern {
         pattern: Vec<MacroPattern>,
         separator: Option<String>,
         repetition: MacroRepetition,
+        capture_id: usize,
     },
 }
 

@@ -1,3 +1,5 @@
+use std::iter;
+
 use crate::{
     Ir::{
         expr::{EnumExprField, Expr, ExprType, MatchField, MatchLeftValue},
@@ -58,8 +60,7 @@ impl<'a> Parser<'a> {
 
             self.expect(TokenType::CloseScope);
 
-            let stmt_ty = StmtType::Comptime(Comptime::Macro(comptime_rules));
-            return Some(self.type_to_stmt(stmt_ty));
+            return None;
         }
 
         None
@@ -70,85 +71,127 @@ impl<'a> Parser<'a> {
         patterns: &[MacroPattern],
         bindings: &mut HashMap<String, CapturedValue>,
     ) -> bool {
+        let start_pos = self.pos;
+        let old_bindings = bindings.clone();
+
+        if self.match_macro_pattern_inner(patterns, bindings) {
+            true
+        } else {
+            self.pos = start_pos;
+            *bindings = old_bindings;
+            false
+        }
+    }
+
+    pub fn match_macro_pattern_inner(
+        &mut self,
+        patterns: &[MacroPattern],
+        bindings: &mut HashMap<String, CapturedValue>,
+    ) -> bool {
         for (i, pat) in patterns.iter().enumerate() {
             match pat {
                 MacroPattern::Token(expected) => {
                     if self.peek(0).value.as_deref() != Some(expected.as_str()) {
                         return false;
                     }
+
                     self.consume();
                 }
 
                 MacroPattern::Capture { name, specifier } => {
-                    let val = match specifier {
+                    let captured = match specifier {
                         MacroSpecifiers::Expr => {
-                            let Some(e) = self.parse_expr() else {
+                            let Some(expr) = self.parse_expr() else {
                                 return false;
                             };
-                            CapturedValue::Expr(e)
+
+                            CapturedValue::Expr(expr)
                         }
+
                         MacroSpecifiers::Ident => {
                             if self.peek(0).token != TokenType::Var {
                                 return false;
                             }
-                            let Some(id) = self.consume().value else {
+
+                            let Some(name) = self.consume().value else {
                                 return false;
                             };
-                            CapturedValue::Ident(id)
+
+                            CapturedValue::Ident(name)
                         }
+
                         MacroSpecifiers::Ty => {
-                            let Some(ty) = self.parse_type() else {
+                            let Some(ty) = self.parse_macro_type() else {
                                 return false;
                             };
-                            CapturedValue::Ty(ty.1)
+
+                            CapturedValue::Ty(ty)
                         }
+
                         MacroSpecifiers::Stmt => {
-                            let Some(s) = self.parse_stmt() else {
+                            let Some(stmt) = self.parse_stmt() else {
                                 return false;
                             };
-                            CapturedValue::Stmt(s)
+
+                            CapturedValue::Stmt(stmt)
                         }
+
                         MacroSpecifiers::Literal => {
-                            let Some(lit) = self.parse_primary() else {
+                            let Some(literal) = self.parse_primary() else {
                                 return false;
                             };
-                            CapturedValue::Expr(lit)
+
+                            CapturedValue::Expr(literal)
                         }
                     };
-                    bindings.insert(name.clone(), val);
+
+                    bindings.insert(name.clone(), captured);
                 }
 
                 MacroPattern::Group { delimiter, pattern } => {
                     let (open, close) = macro_delimiter_tokens(delimiter);
+
                     if self.peek(0).value.as_deref() != Some(open) {
                         return false;
                     }
-                    self.consume(); // consume opening delimiter
 
-                    if !self.match_macro_pattern(pattern, bindings) {
+                    self.consume();
+
+                    if !self.match_macro_pattern_inner(pattern, bindings) {
                         return false;
                     }
 
                     if self.peek(0).value.as_deref() != Some(close) {
                         return false;
                     }
-                    self.consume(); // consume closing delimiter
+
+                    self.consume();
                 }
 
                 MacroPattern::Repeat {
                     pattern,
                     separator,
                     repetition,
+                    capture_id,
                 } => {
                     let mut iterations = Vec::new();
+
+                    let mut separator_checkpoint: Option<usize> = None;
+
                     loop {
                         let checkpoint = self.pos;
                         let mut iter_bindings = HashMap::new();
 
-                        if !self.match_macro_pattern(pattern, &mut iter_bindings) {
-                            self.pos = checkpoint;
+                        if !self.match_macro_pattern_inner(pattern, &mut iter_bindings) {
+                            self.pos = separator_checkpoint.unwrap_or(checkpoint);
                             break;
                         }
+
+                        if self.pos == checkpoint {
+                            return false;
+                        }
+
+                        separator_checkpoint = None;
                         iterations.push(iter_bindings);
 
                         if *repetition == MacroRepetition::Optional {
@@ -156,8 +199,11 @@ impl<'a> Parser<'a> {
                         }
 
                         if let Some(sep) = separator {
+                            let before_separator = self.pos;
+
                             if self.peek(0).value.as_deref() == Some(sep.as_str()) {
                                 self.consume();
+                                separator_checkpoint = Some(before_separator);
                             } else {
                                 break;
                             }
@@ -167,12 +213,29 @@ impl<'a> Parser<'a> {
                     if *repetition == MacroRepetition::OneOrMore && iterations.is_empty() {
                         return false;
                     }
-
-                    bindings.insert(format!("__repeat_{}", i), CapturedValue::Repeat(iterations));
+                    bindings.insert(
+                        format!("__repeat_{}", capture_id),
+                        CapturedValue::Repeat(iterations),
+                    );
                 }
             }
         }
+
         true
+    }
+
+    fn parse_macro_type(&mut self) -> Option<Type> {
+        let pre_ptr = self.parse_ptr();
+
+        let ty = self.get_type()?;
+        let mut ty = self.parse_generic_types(ty)?;
+
+        let post_ptr = self.parse_ptr();
+
+        ty = self.apply_ptr(ty, pre_ptr + post_ptr);
+        ty = self.parse_array(ty);
+
+        Some(ty)
     }
 
     fn classify_macro_trigger(pattern: &[MacroPattern]) -> Option<MacroTrigger> {
@@ -195,9 +258,9 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_comptime_macro(&mut self) -> Option<Macro> {
-        let pattern = self.parse_macro_rule()?;
+        let mut capture_id = 0;
+        let pattern = self.parse_macro_rule(&mut capture_id)?;
         self.expect(TokenType::Access);
-
         let prev_in_macro = self.in_macro_body;
         self.in_macro_body = true;
         let code = self.parse_stmt()?;
@@ -253,26 +316,25 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_macro_rule(&mut self) -> Option<Vec<MacroPattern>> {
+    fn parse_macro_rule(&mut self, capture_id: &mut usize) -> Option<Vec<MacroPattern>> {
         let mut pattern = Vec::new();
 
         while self.peek(0).token != TokenType::Access {
-            pattern.push(self.parse_macro_pattern()?);
+            pattern.push(self.parse_macro_pattern(capture_id)?);
         }
 
         Some(pattern)
     }
 
-    fn parse_macro_pattern(&mut self) -> Option<MacroPattern> {
+    fn parse_macro_pattern(&mut self, capture_id: &mut usize) -> Option<MacroPattern> {
         if self.peek(0).token == TokenType::Dollar {
-            return self.parse_macro_dollar();
+            return self.parse_macro_dollar(capture_id);
         }
         if let Some(value) = self.peek(0).value.as_deref() {
             if let Some(delimiter) = get_macro_delimiter(value) {
-                return self.parse_macro_group(delimiter);
+                return self.parse_macro_group(delimiter, capture_id);
             }
         }
-
         let Some(token) = self.consume().value else {
             self.error_at("Invalid macro token".to_string(), self.line, self.col);
             return None;
@@ -281,11 +343,11 @@ impl<'a> Parser<'a> {
         Some(MacroPattern::Token(token))
     }
 
-    fn parse_macro_dollar(&mut self) -> Option<MacroPattern> {
+    fn parse_macro_dollar(&mut self, capture_id: &mut usize) -> Option<MacroPattern> {
         self.expect(TokenType::Dollar);
         if let Some(value) = self.peek(0).value.as_deref() {
             if let Some(delimiter) = get_macro_delimiter(value) {
-                return self.parse_macro_repeat(delimiter);
+                return self.parse_macro_repeat(delimiter, capture_id);
             }
         }
 
@@ -317,7 +379,11 @@ impl<'a> Parser<'a> {
         Some(MacroPattern::Capture { name, specifier })
     }
 
-    fn parse_macro_group(&mut self, delimiter: MacroDelimiter) -> Option<MacroPattern> {
+    fn parse_macro_group(
+        &mut self,
+        delimiter: MacroDelimiter,
+        capture_id: &mut usize,
+    ) -> Option<MacroPattern> {
         let (_open, close) = macro_delimiter_tokens(&delimiter);
 
         self.consume(); // Opening delimiter
@@ -325,7 +391,7 @@ impl<'a> Parser<'a> {
         let mut pattern = Vec::new();
 
         while self.peek(0).value.as_deref() != Some(close) {
-            pattern.push(self.parse_macro_pattern()?);
+            pattern.push(self.parse_macro_pattern(capture_id)?);
         }
 
         self.consume(); // Closing delimiter
@@ -333,7 +399,16 @@ impl<'a> Parser<'a> {
         Some(MacroPattern::Group { delimiter, pattern })
     }
 
-    fn parse_macro_repeat(&mut self, delimiter: MacroDelimiter) -> Option<MacroPattern> {
+    fn parse_macro_repeat(
+        &mut self,
+        delimiter: MacroDelimiter,
+        capture_id: &mut usize,
+    ) -> Option<MacroPattern> {
+        let new_capture_id = {
+            let temp = *capture_id;
+            *capture_id += 1;
+            temp
+        };
         let (_, close) = macro_delimiter_tokens(&delimiter);
 
         self.consume(); // Opening delimiter
@@ -341,7 +416,7 @@ impl<'a> Parser<'a> {
         let mut pattern = Vec::new();
 
         while self.peek(0).value.as_deref() != Some(close) {
-            pattern.push(self.parse_macro_pattern()?);
+            pattern.push(self.parse_macro_pattern(capture_id)?);
         }
 
         self.consume(); // Closing delimiter
@@ -374,26 +449,16 @@ impl<'a> Parser<'a> {
                 return None;
             }
         };
-
         Some(MacroPattern::Repeat {
             pattern,
             separator,
             repetition,
+            capture_id: new_capture_id,
         })
     }
 
     fn is_macro_repetition(&self) -> bool {
         matches!(self.peek(0).value.as_deref(), Some("*" | "+" | "?"))
-    }
-
-    pub fn expand_macro_stmt(
-        &mut self,
-        code: &Stmt,
-        bindings: &HashMap<String, CapturedValue>,
-    ) -> Option<Stmt> {
-        let hygiene_id = self.get_id();
-        let mut renamed_locals = HashMap::new();
-        self.substitute_stmt(code, bindings, &mut renamed_locals, hygiene_id)
     }
 
     pub fn expand_macro_expr(
@@ -409,19 +474,32 @@ impl<'a> Parser<'a> {
 
         match expanded_stmt.ty {
             StmtType::ExprStmt(expr) => Some(expr),
+
             StmtType::Block(mut stmts) => {
-                if let Some(last) = stmts.pop() {
-                    if let StmtType::ExprStmt(expr) = last.ty {
-                        return Some(expr);
-                    }
+                let Some(last) = stmts.pop() else {
+                    return None;
+                };
+
+                let StmtType::ExprStmt(result) = last.ty else {
+                    return None;
+                };
+
+                // If there are no preceding statements, just return the expression.
+                if stmts.is_empty() {
+                    return Some(result);
                 }
-                self.error_at(
-                    "Expression macro must end with an expression".to_string(),
-                    code.line,
-                    0,
-                );
-                None
+
+                Some(Expr {
+                    ty: ExprType::Block {
+                        stmts,
+                        result: Box::new(result),
+                    },
+                    file: code.file.clone(),
+                    line: code.line,
+                    col: 0,
+                })
             }
+
             _ => {
                 self.error_at(
                     "Expected expression or block in expression macro".to_string(),
@@ -433,6 +511,60 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn substitute_stmts(
+        &mut self,
+        stmts: &[Stmt],
+        bindings: &HashMap<String, CapturedValue>,
+        renamed: &mut HashMap<String, String>,
+        hygiene_id: usize,
+        capture_id: &mut usize,
+    ) -> Option<Vec<Stmt>> {
+        let mut new_stmts = Vec::new();
+        let key = format!("__repeat_{}", capture_id);
+        *capture_id += 1;
+        for stmt in stmts {
+            match &stmt.ty {
+                StmtType::MacroRepeat { body, .. } => {
+                    let Some(CapturedValue::Repeat(iterations)) = bindings.get(&key) else {
+                        self.error_at(
+                            format!("Missing repetition capture `{}`", key),
+                            stmt.line,
+                            0,
+                        );
+                        return None;
+                    };
+
+                    for (iter_idx, iter_bindings) in iterations.iter().enumerate() {
+                        let mut scoped_bindings = bindings.clone();
+                        scoped_bindings.extend(iter_bindings.clone());
+
+                        let mut iter_renamed = renamed.clone();
+                        let iter_hygiene = hygiene_id * 67 + iter_idx + 1;
+
+                        // IMPORTANT: recursively expand the body.
+                        let current = *capture_id;
+                        let expanded = self.substitute_stmts(
+                            body,
+                            &scoped_bindings,
+                            &mut iter_renamed,
+                            iter_hygiene,
+                            capture_id,
+                        )?;
+                        *capture_id = current;
+
+                        new_stmts.extend(expanded);
+                    }
+                }
+
+                _ => {
+                    new_stmts.push(self.substitute_stmt(stmt, bindings, renamed, hygiene_id)?);
+                }
+            }
+        }
+
+        Some(new_stmts)
+    }
+
     fn substitute_stmt(
         &mut self,
         stmt: &Stmt,
@@ -440,37 +572,15 @@ impl<'a> Parser<'a> {
         renamed: &mut HashMap<String, String>,
         hygiene_id: usize,
     ) -> Option<Stmt> {
+        let mut capture_id: usize = 0;
         let new_ty = match &stmt.ty {
-            StmtType::Block(stmts) => {
-                let mut new_stmts = Vec::new();
-                for s in stmts {
-                    if let StmtType::MacroRepeat {
-                        body: rep_stmts, ..
-                    } = &s.ty
-                    {
-                        let iterations = self.find_repeat_for_stmts(rep_stmts, bindings, s.line)?;
-                        for (iter_idx, iter_bindings) in iterations.iter().enumerate() {
-                            let mut scoped_bindings = bindings.clone();
-                            scoped_bindings.extend(iter_bindings.clone());
-
-                            let mut iter_renamed = renamed.clone();
-                            let iter_hygiene = hygiene_id * 1000 + iter_idx;
-
-                            for rep_s in rep_stmts {
-                                new_stmts.push(self.substitute_stmt(
-                                    rep_s,
-                                    &scoped_bindings,
-                                    &mut iter_renamed,
-                                    iter_hygiene,
-                                )?);
-                            }
-                        }
-                    } else {
-                        new_stmts.push(self.substitute_stmt(s, bindings, renamed, hygiene_id)?);
-                    }
-                }
-                StmtType::Block(new_stmts)
-            }
+            StmtType::Block(stmts) => StmtType::Block(self.substitute_stmts(
+                stmts,
+                bindings,
+                renamed,
+                hygiene_id,
+                &mut capture_id,
+            )?),
 
             StmtType::ExprStmt(expr) => {
                 StmtType::ExprStmt(self.substitute_expr(expr, bindings, renamed, hygiene_id)?)
@@ -601,7 +711,6 @@ impl<'a> Parser<'a> {
                     .collect();
 
                 let new_args = self.expand_expr_list(args, bindings, renamed, hygiene_id)?;
-
                 ExprType::Call {
                     name: resolved_name,
                     generics: new_generics,
@@ -734,44 +843,9 @@ impl<'a> Parser<'a> {
     ) -> Option<Vec<Expr>> {
         let mut out = Vec::new();
         for e in exprs {
-            if let ExprType::MacroRepeat {
-                exprs: rep_exprs, ..
-            } = &e.ty
-            {
-                let iterations = self.find_repeat_for_exprs(rep_exprs, bindings, e.line)?;
-                for (iter_idx, iter_bindings) in iterations.iter().enumerate() {
-                    let mut scoped_bindings = bindings.clone();
-                    scoped_bindings.extend(iter_bindings.clone());
-                    let mut iter_renamed = renamed.clone();
-                    let iter_hygiene = hygiene_id * 1000 + iter_idx;
-
-                    for rep_e in rep_exprs {
-                        out.push(self.substitute_expr(
-                            rep_e,
-                            &scoped_bindings,
-                            &mut iter_renamed,
-                            iter_hygiene,
-                        )?);
-                    }
-                }
-            } else {
-                out.push(self.substitute_expr(e, bindings, renamed, hygiene_id)?);
-            }
+            out.push(self.substitute_expr(e, bindings, renamed, hygiene_id)?);
         }
         Some(out)
-    }
-
-    fn find_repeat_for_stmts(
-        &mut self,
-        stmts: &[Stmt],
-        bindings: &HashMap<String, CapturedValue>,
-        line: usize,
-    ) -> Option<Vec<HashMap<String, CapturedValue>>> {
-        let mut used_vars = Vec::new();
-        for s in stmts {
-            Self::collect_stmt_vars(s, &mut used_vars);
-        }
-        self.lookup_repeat_by_vars(&used_vars, bindings, line)
     }
 
     fn find_repeat_for_exprs(
@@ -787,30 +861,42 @@ impl<'a> Parser<'a> {
         self.lookup_repeat_by_vars(&used_vars, bindings, line)
     }
 
+    fn contains_repeat_var(
+        bindings: &HashMap<String, CapturedValue>,
+        used_vars: &[String],
+    ) -> bool {
+        for (name, value) in bindings {
+            if used_vars.contains(name) {
+                return true;
+            }
+
+            if let CapturedValue::Repeat(iterations) = value {
+                for iteration in iterations {
+                    if Self::contains_repeat_var(iteration, used_vars) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        false
+    }
+
     fn lookup_repeat_by_vars(
         &mut self,
         used_vars: &[String],
         bindings: &HashMap<String, CapturedValue>,
         line: usize,
     ) -> Option<Vec<HashMap<String, CapturedValue>>> {
-        let repeat_entries: Vec<&Vec<HashMap<String, CapturedValue>>> = bindings
-            .values()
-            .filter_map(|v| match v {
-                CapturedValue::Repeat(iters) => Some(iters),
-                _ => None,
-            })
-            .collect();
-
-        for iters in &repeat_entries {
-            if let Some(first_iter) = iters.first() {
-                if used_vars.iter().any(|v| first_iter.contains_key(v)) {
-                    return Some((*iters).clone());
+        for value in bindings.values() {
+            if let CapturedValue::Repeat(iterations) = value {
+                if iterations
+                    .first()
+                    .is_some_and(|first| Self::contains_repeat_var(first, used_vars))
+                {
+                    return Some(iterations.clone());
                 }
             }
-        }
-
-        if repeat_entries.iter().any(|iters| iters.is_empty()) {
-            return Some(Vec::new());
         }
 
         self.error_at(
@@ -818,6 +904,7 @@ impl<'a> Parser<'a> {
             line,
             0,
         );
+
         None
     }
 
@@ -882,22 +969,24 @@ impl<'a> Parser<'a> {
 
     fn substitute_type(&self, ty: &Type, bindings: &HashMap<String, CapturedValue>) -> Type {
         match ty {
-            Type::Named(name) => {
-                if let Some(CapturedValue::Ty(captured_ty)) = bindings.get(name) {
-                    return captured_ty.clone();
-                }
-                ty.clone()
-            }
+            Type::MacroPlaceholder(name) => match bindings.get(name) {
+                Some(CapturedValue::Ty(captured_ty)) => captured_ty.clone(),
+                _ => ty.clone(),
+            },
+
             Type::Pointer(inner) => Type::Pointer(Box::new(self.substitute_type(inner, bindings))),
+
             Type::Array(inner, size) => {
                 Type::Array(Box::new(self.substitute_type(inner, bindings)), *size)
             }
+
             Type::GenericInst(name, args) => Type::GenericInst(
                 name.clone(),
                 args.iter()
-                    .map(|a| self.substitute_type(a, bindings))
+                    .map(|arg| self.substitute_type(arg, bindings))
                     .collect(),
             ),
+
             other => other.clone(),
         }
     }

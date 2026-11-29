@@ -22,6 +22,10 @@ pub enum ExprType {
         left: Box<Expr>,
         right: Box<Expr>,
     },
+    Block {
+        stmts: Vec<Stmt>,
+        result: Box<Expr>,
+    },
 
     Unary {
         op: UnaryOp,
@@ -36,11 +40,6 @@ pub enum ExprType {
         name: String,
         generics: Vec<Type>,
         args: Vec<Expr>,
-    },
-
-    MacroRepeat {
-        exprs: Vec<Expr>,
-        repetition: MacroRepetition,
     },
 
     StructInit {
@@ -151,4 +150,5 @@ pub trait Lookup {
     fn look_get_enum(&self, base: &String, variant: &String) -> Option<Type>;
     fn look_comptime(&self, comp_time: &ComptimeFn) -> Option<Type>;
     fn look_match(&self, expr: &Expr, variants: &Vec<MatchField>) -> Option<Type>;
+    fn look_block(&self, result: &Expr) -> Option<Type>;
 }

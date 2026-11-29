@@ -114,6 +114,7 @@ impl<'a> Parser<'a> {
                 | TokenType::Address
                 | TokenType::OpenBracket
                 | TokenType::CloseBracket
+                | TokenType::Dollar
                 | TokenType::Num => {}
                 // Anything else (Access, OpenScope, CloseScope, Semi, operators, EOF...)
                 // means this is a comparison, not generics.
