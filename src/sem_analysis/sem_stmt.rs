@@ -38,7 +38,6 @@ impl<'a> Analyzer<'a> {
             let expr_ty = self.check_expr(expr, &ty)?;
             let expr_ty = self.generic_to_ty(&expr_ty, &self.generics.borrow());
             let expr_ty = self.ensure_monomorphized(&expr_ty)?;
-
             if !check_types(&ty, &expr_ty) {
                 self.print_error(self.type_to_error(SemanticError::TypeMismatch {
                     expected: ty.clone(),

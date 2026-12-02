@@ -51,6 +51,7 @@ module vector {
     
     fn get_element<T>(Vector<T>* vec, i64 element_pos) -> T {
         if vec->length <= element_pos {
+            std~print_newline();
             std~print("trying to get element: ");
             std~print(element_pos);
             std~print(", but vector size is: ");

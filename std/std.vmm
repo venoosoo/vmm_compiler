@@ -1,3 +1,5 @@
+import "vector.vmm"
+import "string.vmm"
 enum Errno {
     SUCCESS,       // 0: No error (Occupies the 0 slot so EPERM becomes 1)
     EPERM,         // 1: Operation not permitted
@@ -60,7 +62,36 @@ enum Option<T> {
 global void* NULL = 0;
 
 
-
+comptime {
+    $expr:expr ? -> {
+        match expr {
+            Option::Some(data) => {
+                data;
+            }
+            Option::None => {
+                return Option::None;
+            }
+        };
+    }
+}
+    
+comptime {
+    println!( $str:expr, $( $args:expr ),+ ) -> {
+        Vector<u8*>* strings = string~split(str,"{}");
+        i64 i = 0;
+        $(
+            std~print(strings.vector~get_element<u8*>(i));
+            i = i + 1;
+            std~print(args);
+        )+
+        if strings->length != i {
+            std~println(strings.vector~get_element<u8*>(i));
+        } else {
+            std~print_newline();
+        }
+        strings.vector~free<u8*>();
+    }
+}
 
 module std {
 

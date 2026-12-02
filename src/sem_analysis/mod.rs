@@ -909,6 +909,44 @@ impl<'a> Analyzer<'a> {
         map.insert(name, ty);
     }
 
+    pub fn look_stmt(&self, stmt: &Stmt) -> Option<Type> {
+        match &stmt.ty {
+            StmtType::Declaration(decl) => {
+                if let Some(init) = &decl.initializer {
+                    init.get_type(self)?;
+                }
+                let ty = self.ensure_monomorphized(&decl.ty)?;
+                self.scopes
+                    .borrow_mut()
+                    .last_mut()?
+                    .insert(decl.name.clone(), ty);
+                return Some(decl.ty.clone());
+            }
+
+            StmtType::ExprStmt(expr) => {
+                if let ExprType::Block { stmts, .. } = &expr.ty {
+                    self.scopes.borrow_mut().push(HashMap::new());
+                    for stmt in stmts {
+                        self.look_stmt(stmt)?;
+                    }
+                    let res_ty = self.look_stmt(stmts.last()?)?;
+                    self.scopes.borrow_mut().pop();
+                    return Some(res_ty);
+                } else {
+                    return Some(expr.get_type(self)?);
+                }
+            }
+
+            StmtType::Assignment { value, .. } => {
+                return Some(value.get_type(self)?);
+            }
+
+            _ => {
+                return None;
+            }
+        }
+    }
+
     pub fn check_code(&mut self) {
         self.reg_inits(self.stmts);
         // checking of every stmt

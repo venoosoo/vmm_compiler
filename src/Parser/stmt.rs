@@ -324,6 +324,12 @@ impl<'a> Parser<'a> {
         parser.struct_table.extend(self.struct_table.clone());
         parser.enums_table.extend(self.enums_table.clone());
         parser.base_dir = full_path.parent().unwrap().to_path_buf();
+        parser
+            .prefix_macro_table
+            .extend(self.prefix_macro_table.clone());
+        parser
+            .postfix_macro_table
+            .extend(self.postfix_macro_table.clone());
         let imported_stmts: Vec<Stmt> = parser.parse();
 
         for stmt in imported_stmts {
@@ -341,6 +347,8 @@ impl<'a> Parser<'a> {
         self.types.extend(parser.types);
         self.struct_table.extend(parser.struct_table);
         self.enums_table.extend(parser.enums_table);
+        self.prefix_macro_table.extend(parser.prefix_macro_table);
+        self.postfix_macro_table.extend(parser.postfix_macro_table);
         self.current_file = saved;
     }
 

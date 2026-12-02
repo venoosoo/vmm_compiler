@@ -32,9 +32,11 @@ impl<'a> Lookup for Analyzer<'a> {
     fn look_block(&self, result: &Expr) -> Option<Type> {
         result.get_type(self)
     }
-    fn look_match(&self, _expr: &Expr, variants: &Vec<MatchField>) -> Option<Type> {
+    fn look_match(&self, expr: &Expr, variants: &Vec<MatchField>) -> Option<Type> {
         let mut variant_return_types: Vec<Type> = Vec::new();
 
+        let expr_ty = expr.get_type(self)?;
+        let expr_ty = self.ensure_monomorphized(&expr_ty)?;
         for variant in variants {
             if let StmtType::Block(variant_block) = &variant.right.ty {
                 let Some(return_stmt) = variant_block.last() else {
@@ -43,24 +45,46 @@ impl<'a> Lookup for Analyzer<'a> {
 
                 match &return_stmt.ty {
                     StmtType::ExprStmt(last_expr_stmt) => {
-                        if let MatchLeftValue::Enum { base, value, args } = &variant.left
-                            && base != "_"
-                        {
-                            let enum_scope = self.enums.borrow();
+                        self.scopes.borrow_mut().push(HashMap::new());
 
-                            let enum_data = enum_scope.get(base).unwrap();
-                            let variant = enum_data.variants.get(value).unwrap();
-                            self.scopes.borrow_mut().push(HashMap::new());
-                            for (i, arg) in args.iter().enumerate() {
-                                let arg_ty = variant.args[i].ty.clone();
-                                self.add_var(arg.to_string(), arg_ty);
+                        let result = (|| {
+                            if let MatchLeftValue::Enum { base, value, args } = &variant.left
+                                && base != "_"
+                                && let Type::Enum(nice_name, _) = &expr_ty
+                            {
+                                let enum_scope = self.enums.borrow();
+                                let enum_data = enum_scope.get(nice_name)?;
+                                let enum_variant = enum_data.variants.get(value)?;
+
+                                if args.len() != enum_variant.args.len() {
+                                    return None;
+                                }
+
+                                for (i, arg) in args.iter().enumerate() {
+                                    let arg_ty = enum_variant.args[i].ty.clone();
+
+                                    self.scopes
+                                        .borrow_mut()
+                                        .last_mut()?
+                                        .insert(arg.clone(), arg_ty);
+                                }
                             }
-                        }
-                        variant_return_types.push(last_expr_stmt.get_type(self)?);
+
+                            for stmt in variant_block {
+                                self.look_stmt(stmt)?;
+                            }
+                            last_expr_stmt.get_type(self)
+                        })();
+
+                        self.scopes.borrow_mut().pop();
+
+                        variant_return_types.push(result?);
                     }
+
                     StmtType::Return(_) => {
                         continue;
                     }
+
                     _ => {}
                 }
             }
@@ -597,7 +621,6 @@ impl<'a> Analyzer<'a> {
                             expected,
                             got,
                         }));
-                        panic!("dbg");
                     }
                 }
             }

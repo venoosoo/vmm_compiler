@@ -36,17 +36,6 @@ pub struct Parser<'a> {
     imported_files: &'a mut HashSet<String>,
 }
 
-pub struct Program(Vec<Stmt>);
-
-impl std::fmt::Display for Program {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (i, expr) in self.0.iter().enumerate() {
-            writeln!(f, "[{}] {:?}", i, expr)?;
-        }
-        Ok(())
-    }
-}
-
 impl<'a> Parser<'a> {
     pub fn new(
         m_tokens: Vec<Token>,
